@@ -41,6 +41,14 @@ pyinstaller --noconfirm --onefile --windowed --name PixDrip --icon assets/Ylogo.
 
 The built executable will be in `dist/PixDrip.exe`.
 
+## GitHub push checklist
+
+Before pushing, keep the repository source-only:
+
+- Do not commit generated output directories (`build/`, `dist/`) or Python cache files.
+- Use `.gitignore` to exclude local/temporary files (already included in this repo).
+- Publish `dist/PixDrip.exe` through a GitHub Release if you want to distribute binaries.
+
 ## Logo customization
 
 Drop your logo at `assets/logo.png` (or keep `assets/Ylogo.png`) and the app will render it in the header automatically.
