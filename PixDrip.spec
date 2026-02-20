@@ -2,10 +2,10 @@
 
 
 a = Analysis(
-    ['pixdrip.py'],
+    ['PixDrip.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('assets', 'assets')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
