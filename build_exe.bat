@@ -8,9 +8,9 @@ if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
 
 "%PYTHON_EXE%" -m pip install --upgrade pip
 if exist "requirements.txt" "%PYTHON_EXE%" -m pip install -r requirements.txt
-"%PYTHON_EXE%" -m pip install pyinstaller pillow
+"%PYTHON_EXE%" -m pip install pyinstaller
 
-"%PYTHON_EXE%" -m PyInstaller --noconfirm --onefile --windowed --name PixDrip --icon assets\Ylogo.png --add-data "assets;assets" PixDrip.py
+"%PYTHON_EXE%" -m PyInstaller --noconfirm --clean PixDrip.spec
 if errorlevel 1 (
     echo Build failed.
     exit /b 1
