@@ -40,8 +40,10 @@ entirely on your computer — files are never uploaded to a server.
 
 ### UI/UX
 
-- Modern dark interface with a sidebar, rounded cards and a responsive layout.
-- Custom accent sliders, dark dropdown menus and rounded checkboxes.
+- Refined warm-charcoal interface with an amber accent, serif headings, rounded
+  cards and a responsive layout.
+- Custom accent sliders, dark dropdown menus, rounded checkboxes and a grouped
+  document-tool menu.
 - Live preview for images, PDFs and Office metadata.
 - Progress bar, per-file status, cancellation and result summaries.
 - Output folder shortcuts ("Use source folder", "Open folder", "Open when finished").

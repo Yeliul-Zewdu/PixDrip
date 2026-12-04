@@ -116,6 +116,26 @@ DOC_LABELS = {key: label for key, label, _ in DOC_OPERATIONS}
 DOC_KEYS = {label: key for key, label, _ in DOC_OPERATIONS}
 DOC_DESCRIPTIONS = {key: description for key, _, description in DOC_OPERATIONS}
 
+DOC_GROUPS: list[tuple[str, list[str]]] = [
+    (
+        "PDF to Office",
+        ["pdf_to_docx", "pdf_to_xlsx", "pdf_to_pptx", "pdf_to_images", "pdf_to_txt"],
+    ),
+    (
+        "Organise PDF",
+        [
+            "merge_pdfs",
+            "split_pdf",
+            "extract_pages",
+            "rotate_pdf",
+            "compress_pdf",
+            "protect_pdf",
+            "unlock_pdf",
+        ],
+    ),
+    ("Create and export", ["images_to_pdf", "office_to_pdf"]),
+]
+
 PDF_PAGE_TOOLS = {
     "pdf_to_docx",
     "pdf_to_xlsx",
@@ -291,11 +311,13 @@ class AccentScale(tk.Canvas):
         command=None,
         width: int = 180,
         height: int = 26,
-        background: str = "#0f1928",
-        track: str = "#1e3149",
-        accent: str = "#3b82f6",
-        thumb: str = "#eaf2ff",
-        disabled: str = "#2a3a50",
+        background: str = "#1d1915",
+        track: str = "#3a3025",
+        accent: str = "#c9a15e",
+        thumb: str = "#f2ecdf",
+        disabled: str = "#2b241d",
+        focus_ring: str = "#e6cd9f",
+        disabled_accent: str = "#4a4034",
         **kwargs,
     ) -> None:
         super().__init__(
@@ -317,6 +339,8 @@ class AccentScale(tk.Canvas):
         self.accent = accent
         self.thumb = thumb
         self.disabled = disabled
+        self.focus_ring = focus_ring
+        self.disabled_accent = disabled_accent
         self._state = "normal"
         self._drag = False
         try:
@@ -380,7 +404,7 @@ class AccentScale(tk.Canvas):
         center_y = height // 2
         enabled = self._state == "normal"
         track_color = self.track if enabled else self.disabled
-        accent = self.accent if enabled else "#31465f"
+        accent = self.accent if enabled else self.disabled_accent
         value = self._value()
         span = max(1, self.to - self.from_)
         ratio = max(0.0, min(1.0, (value - self.from_) / span))
@@ -409,13 +433,13 @@ class AccentScale(tk.Canvas):
             focused = self.focus_get() is self
         except (tk.TclError, KeyError):
             focused = False
-        ring = "#cfe0fb" if focused and enabled else self.thumb
+        ring = self.focus_ring if focused and enabled else self.thumb
         self.create_oval(
             knob_x - 7,
             center_y - 7,
             knob_x + 7,
             center_y + 7,
-            fill=ring if enabled else "#3a4a60",
+            fill=ring if enabled else "#4a4034",
             outline="",
         )
         self.create_oval(
@@ -423,7 +447,7 @@ class AccentScale(tk.Canvas):
             center_y - 3,
             knob_x + 3,
             center_y + 3,
-            fill=accent if enabled else "#4a5d76",
+            fill=accent if enabled else "#5a4d3d",
             outline="",
         )
 
@@ -479,24 +503,36 @@ class PixDripApp(tk.Tk):
         window_height = min(790, max(660, screen_height - 120))
         self.geometry(f"{window_width}x{window_height}")
         self.minsize(980, 660)
-        self.configure(bg="#070b12")
+        self.configure(bg="#15120f")
         self.colors = {
-            "root": "#070b12",
-            "sidebar": "#0a111d",
-            "card": "#0f1928",
-            "surface": "#142033",
-            "surface_alt": "#192840",
-            "input": "#09111c",
-            "border": "#22324a",
-            "text": "#edf3ff",
-            "muted": "#8fa3c0",
-            "subtle": "#617795",
-            "accent": "#3b82f6",
-            "accent_hover": "#2563eb",
-            "accent_soft": "#14325c",
-            "success": "#34d399",
-            "warning": "#fbbf24",
-            "danger": "#f87171",
+            "root": "#15120f",
+            "sidebar": "#100e0b",
+            "card": "#1d1915",
+            "surface": "#27221c",
+            "surface_alt": "#312a22",
+            "input": "#13100d",
+            "border": "#3a322a",
+            "text": "#f2ecdf",
+            "muted": "#b3a690",
+            "subtle": "#877a66",
+            "section": "#d6c8b2",
+            "accent": "#c9a15e",
+            "accent_hover": "#dbb677",
+            "accent_soft": "#3a2f20",
+            "accent_text": "#1a140d",
+            "secondary_text": "#d8cbb6",
+            "success": "#9fb98d",
+            "warning": "#d9a441",
+            "danger": "#cf7f70",
+            "danger_soft": "#3c2621",
+            "danger_hover": "#4a2f29",
+            "danger_text": "#f4c9c1",
+            "disabled_bg": "#201b16",
+            "disabled_text": "#6f6455",
+            "scroll": "#4a3f33",
+            "scroll_hover": "#5e5040",
+            "track": "#3a3025",
+            "tree_text": "#e9e1d4",
         }
 
         self.mode = str(self.settings.get("mode", "images"))
@@ -544,6 +580,9 @@ class PixDripApp(tk.Tk):
         if saved_operation not in DOC_LABELS:
             saved_operation = "pdf_to_docx"
         self.doc_operation = tk.StringVar(value=DOC_LABELS[saved_operation])
+        self._tool_button_text = tk.StringVar(
+            value=f"{DOC_LABELS[saved_operation]}   ▾"
+        )
         saved_ranges = self.settings.get("page_ranges")
         self.page_ranges: dict[str, str] = {}
         if isinstance(saved_ranges, dict):
@@ -644,16 +683,16 @@ class PixDripApp(tk.Tk):
         image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
         if disabled:
-            fill = "#26374d" if checked else "#131d2b"
-            outline = "#2b3a50"
-            mark = "#697c96"
+            fill = "#332a20" if checked else "#1a1611"
+            outline = "#3a322a"
+            mark = "#7a6d59"
         elif checked:
             fill = self.colors["accent"]
             outline = self.colors["accent"]
-            mark = "#ffffff"
+            mark = self.colors["accent_text"]
         else:
             fill = self.colors["surface_alt"]
-            outline = "#33507a"
+            outline = self.colors["border"]
             mark = None
         draw.rounded_rectangle(
             (1, 1, size - 2, size - 2),
@@ -681,7 +720,7 @@ class PixDripApp(tk.Tk):
             "*TCombobox*Listbox.background": c["surface_alt"],
             "*TCombobox*Listbox.foreground": c["text"],
             "*TCombobox*Listbox.selectBackground": c["accent"],
-            "*TCombobox*Listbox.selectForeground": "#ffffff",
+            "*TCombobox*Listbox.selectForeground": c["accent_text"],
             "*TCombobox*Listbox.borderWidth": "0",
             "*TCombobox*Listbox.font": "{Segoe UI} 9",
         }
@@ -743,7 +782,7 @@ class PixDripApp(tk.Tk):
 
         style.configure(
             "PageTitle.TLabel",
-            font=("Segoe UI Semibold", 22),
+            font=("Georgia", 23, "bold"),
             foreground=c["text"],
             background=c["root"],
         )
@@ -756,7 +795,7 @@ class PixDripApp(tk.Tk):
         style.configure(
             "Section.TLabel",
             font=("Segoe UI Semibold", 10),
-            foreground="#b9cbe5",
+            foreground=c["section"],
             background=c["card"],
         )
         style.configure(
@@ -799,7 +838,7 @@ class PixDripApp(tk.Tk):
         )
         style.configure(
             "Brand.TLabel",
-            font=("Segoe UI Semibold", 17),
+            font=("Georgia", 18, "bold"),
             foreground=c["text"],
             background=c["sidebar"],
         )
@@ -812,7 +851,7 @@ class PixDripApp(tk.Tk):
         style.configure(
             "SidebarVersion.TLabel",
             font=("Segoe UI", 8),
-            foreground="#526580",
+            foreground=c["subtle"],
             background=c["sidebar"],
         )
         style.configure(
@@ -825,8 +864,8 @@ class PixDripApp(tk.Tk):
         style.configure(
             "Primary.TButton",
             font=("Segoe UI Semibold", 9),
-            padding=(13, 8),
-            foreground=c["text"],
+            padding=(15, 9),
+            foreground=c["accent_text"],
             background=c["accent"],
             borderwidth=0,
             focusthickness=0,
@@ -834,34 +873,43 @@ class PixDripApp(tk.Tk):
         )
         style.map(
             "Primary.TButton",
-            background=[("active", c["accent_hover"]), ("disabled", "#26374d")],
-            foreground=[("disabled", "#7e91aa")],
+            background=[
+                ("active", c["accent_hover"]),
+                ("disabled", c["disabled_bg"]),
+            ],
+            foreground=[("disabled", c["disabled_text"])],
         )
         style.configure(
             "Secondary.TButton",
             font=("Segoe UI", 9),
-            foreground="#c9d8ee",
+            foreground=c["secondary_text"],
             background=c["surface_alt"],
             padding=(10, 7),
             borderwidth=0,
         )
         style.map(
             "Secondary.TButton",
-            background=[("active", "#223653"), ("disabled", "#1a2636")],
-            foreground=[("disabled", "#70839c")],
+            background=[
+                ("active", c["surface"]),
+                ("disabled", c["disabled_bg"]),
+            ],
+            foreground=[("disabled", c["disabled_text"])],
         )
         style.configure(
             "Danger.TButton",
             font=("Segoe UI", 9),
-            foreground="#fecaca",
-            background="#44202b",
+            foreground=c["danger_text"],
+            background=c["danger_soft"],
             padding=(10, 7),
             borderwidth=0,
         )
         style.map(
             "Danger.TButton",
-            background=[("active", "#5b2a38"), ("disabled", "#2c1820")],
-            foreground=[("disabled", "#8b6670")],
+            background=[
+                ("active", c["danger_hover"]),
+                ("disabled", c["disabled_bg"]),
+            ],
+            foreground=[("disabled", c["disabled_text"])],
         )
         style.configure(
             "Ghost.TButton",
@@ -901,7 +949,7 @@ class PixDripApp(tk.Tk):
         style.map(
             "TCheckbutton",
             background=[("active", c["card"])],
-            foreground=[("disabled", "#6f829b")],
+            foreground=[("disabled", c["disabled_text"])],
         )
         style.configure(
             "TCombobox",
@@ -917,11 +965,14 @@ class PixDripApp(tk.Tk):
         )
         style.map(
             "TCombobox",
-            fieldbackground=[("readonly", c["input"]), ("disabled", "#0c1520")],
-            selectbackground=[("readonly", c["accent_hover"])],
+            fieldbackground=[
+                ("readonly", c["input"]),
+                ("disabled", c["disabled_bg"]),
+            ],
+            selectbackground=[("readonly", c["accent_soft"])],
             selectforeground=[("readonly", c["text"])],
-            foreground=[("disabled", "#66788f")],
-            bordercolor=[("focus", c["accent"]), ("hover", "#31496b")],
+            foreground=[("disabled", c["disabled_text"])],
+            bordercolor=[("focus", c["accent"]), ("hover", c["border"])],
             arrowcolor=[("active", c["text"])],
         )
         style.configure(
@@ -936,8 +987,8 @@ class PixDripApp(tk.Tk):
         )
         style.map(
             "TEntry",
-            fieldbackground=[("disabled", "#0c1520")],
-            foreground=[("disabled", "#66788f")],
+            fieldbackground=[("disabled", c["disabled_bg"])],
+            foreground=[("disabled", c["disabled_text"])],
             bordercolor=[("focus", c["accent"])],
         )
         style.configure(
@@ -954,15 +1005,15 @@ class PixDripApp(tk.Tk):
         )
         style.map(
             "TSpinbox",
-            fieldbackground=[("disabled", "#0c1520")],
-            foreground=[("disabled", "#66788f")],
+            fieldbackground=[("disabled", c["disabled_bg"])],
+            foreground=[("disabled", c["disabled_text"])],
             bordercolor=[("focus", c["accent"])],
             arrowcolor=[("active", c["text"])],
         )
         style.configure(
             "Accent.Horizontal.TProgressbar",
             background=c["accent"],
-            troughcolor="#1b2b40",
+            troughcolor=c["track"],
             borderwidth=0,
             thickness=7,
             lightcolor=c["accent"],
@@ -972,7 +1023,7 @@ class PixDripApp(tk.Tk):
             "Files.Treeview",
             background=c["input"],
             fieldbackground=c["input"],
-            foreground="#dbe8fa",
+            foreground=c["tree_text"],
             borderwidth=0,
             rowheight=25,
             font=("Segoe UI", 9),
@@ -1008,18 +1059,21 @@ class PixDripApp(tk.Tk):
         )
         style.configure(
             "Vertical.TScrollbar",
-            background="#2a3f5c",
+            background=c["scroll"],
             troughcolor=c["input"],
             bordercolor=c["input"],
             arrowcolor=c["muted"],
-            lightcolor="#2a3f5c",
-            darkcolor="#2a3f5c",
+            lightcolor=c["scroll"],
+            darkcolor=c["scroll"],
             borderwidth=0,
             arrowsize=10,
         )
         style.map(
             "Vertical.TScrollbar",
-            background=[("active", "#38537a"), ("pressed", c["accent"])],
+            background=[
+                ("active", c["scroll_hover"]),
+                ("pressed", c["accent"]),
+            ],
         )
         style.layout(
             "Vertical.TScrollbar",
@@ -1070,7 +1124,7 @@ class PixDripApp(tk.Tk):
                 brand,
                 text="PD",
                 bg=c["accent_soft"],
-                fg="#9ec2ff",
+                fg=c["accent_hover"],
                 font=("Segoe UI Semibold", 16),
                 padx=10,
                 pady=6,
@@ -1318,10 +1372,15 @@ class PixDripApp(tk.Tk):
 
         self.empty_hint = ttk.Label(
             wrap,
-            text="No files yet. Add files or a folder to get started.",
+            text=(
+                "No files yet. Use “Add files” or “Add folder” to get started — "
+                "everything stays on your device."
+            ),
             style="Hint.TLabel",
+            wraplength=360,
+            justify="left",
         )
-        self.empty_hint.grid(row=2, column=0, sticky="w", pady=(7, 0))
+        self.empty_hint.grid(row=2, column=0, sticky="w", pady=(9, 2))
 
     def _build_settings(self, parent: tk.Frame) -> None:
         c = self.colors
@@ -1480,7 +1539,7 @@ class PixDripApp(tk.Tk):
 
         self.convert_btn = ttk.Button(
             footer,
-            text="Convert Images",
+            text="Convert images",
             style="Primary.TButton",
             command=self._start_conversion,
         )
@@ -1562,13 +1621,13 @@ class PixDripApp(tk.Tk):
             self.page_subtitle.configure(
                 text="Convert, resize and batch-process images."
             )
-            self.convert_btn.configure(text="Convert Images")
+            self.convert_btn.configure(text="Convert images")
         else:
             self.page_title.configure(text="Document Converter")
             self.page_subtitle.configure(
                 text="Convert and organise PDF and Office files."
             )
-            self.convert_btn.configure(text="Run Document Tool")
+            self.convert_btn.configure(text="Convert documents")
         self._render_settings()
         self.status_lbl.configure(text="Ready.")
         self._save_settings()
@@ -1641,7 +1700,7 @@ class PixDripApp(tk.Tk):
             command=self._sync_image_quality,
             width=170,
             background=c["card"],
-            track="#1d3148",
+            track=c["track"],
             accent=c["accent"],
         )
         self.quality_scale.grid(row=1, column=3, sticky="ew")
@@ -1748,22 +1807,56 @@ class PixDripApp(tk.Tk):
         frame = ttk.Frame(self.settings_content, style="Card.TFrame")
         frame.pack(fill="x")
         frame.columnconfigure(1, weight=1)
+        frame.columnconfigure(2, weight=1)
 
         ttk.Label(frame, text="Document tool", style="Section.TLabel").grid(
             row=0, column=0, columnspan=4, sticky="w", pady=(0, 7)
         )
-        ttk.Label(frame, text="Tool", style="Body.TLabel").grid(
-            row=1, column=0, sticky="w", padx=(0, 7)
-        )
-        self.doc_combo = ttk.Combobox(
+        self.doc_menu_button = tk.Menubutton(
             frame,
-            textvariable=self.doc_operation,
-            values=[label for _, label, _ in DOC_OPERATIONS],
-            state="readonly",
-            width=38,
+            textvariable=self._tool_button_text,
+            anchor="w",
+            bg=c["input"],
+            fg=c["text"],
+            activebackground=c["surface_alt"],
+            activeforeground=c["text"],
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=c["border"],
+            highlightcolor=c["accent"],
+            padx=10,
+            pady=7,
+            font=("Segoe UI", 9),
+            cursor="hand2",
         )
-        self.doc_combo.grid(row=1, column=1, columnspan=3, sticky="ew")
-        self.doc_combo.bind("<<ComboboxSelected>>", self._on_doc_operation_change)
+        self.doc_menu_button.grid(row=1, column=0, columnspan=4, sticky="ew")
+        self.tool_menu = tk.Menu(
+            self.doc_menu_button,
+            tearoff=False,
+            bg=c["surface"],
+            fg=c["text"],
+            activebackground=c["accent"],
+            activeforeground=c["accent_text"],
+            disabledforeground=c["subtle"],
+            bd=0,
+            relief="flat",
+            activeborderwidth=0,
+            font=("Segoe UI", 9),
+        )
+        for group_name, group_keys in DOC_GROUPS:
+            self.tool_menu.add_command(
+                label=group_name,
+                state="disabled",
+                font=("Segoe UI Semibold", 8),
+            )
+            for tool_key in group_keys:
+                self.tool_menu.add_command(
+                    label=DOC_LABELS[tool_key],
+                    command=lambda key=tool_key: self._select_doc_tool(key),
+                )
+            self.tool_menu.add_separator()
+        self.doc_menu_button.configure(menu=self.tool_menu)
 
         ttk.Label(
             frame,
@@ -1789,7 +1882,9 @@ class PixDripApp(tk.Tk):
                 hint = "Blank = all pages in one PDF. Example: 2-6, 9"
             elif key == "rotate_pdf":
                 hint = "Blank = rotate every page. Example: 1, 3-5"
-            ttk.Label(frame, text=hint, style="Hint.TLabel").grid(
+            ttk.Label(
+                frame, text=hint, style="Hint.TLabel", wraplength=210
+            ).grid(
                 row=row, column=2, columnspan=2, sticky="w", padx=(8, 0), pady=(5, 0)
             )
             row += 1
@@ -1828,6 +1923,7 @@ class PixDripApp(tk.Tk):
                     frame,
                     text="Each output gets this many consecutive pages.",
                     style="Hint.TLabel",
+                    wraplength=210,
                 ).grid(
                     row=row, column=2, columnspan=2, sticky="w",
                     padx=(8, 0), pady=(5, 0),
@@ -1844,6 +1940,7 @@ class PixDripApp(tk.Tk):
                     frame,
                     text="Each comma group becomes its own PDF. Example: 1-3, 4-6",
                     style="Hint.TLabel",
+                    wraplength=210,
                 ).grid(
                     row=row, column=2, columnspan=2, sticky="w",
                     padx=(8, 0), pady=(5, 0),
@@ -1895,7 +1992,7 @@ class PixDripApp(tk.Tk):
                 command=self._sync_doc_quality,
                 width=170,
                 background=c["card"],
-                track="#1d3148",
+                track=c["track"],
                 accent=c["accent"],
             )
             self.doc_quality_scale.pack(side="left", padx=(8, 7))
@@ -1984,7 +2081,7 @@ class PixDripApp(tk.Tk):
                 command=self._sync_doc_quality,
                 width=170,
                 background=c["card"],
-                track="#1d3148",
+                track=c["track"],
                 accent=c["accent"],
             )
             self.doc_quality_scale.pack(side="left", padx=(8, 7))
@@ -2101,6 +2198,14 @@ class PixDripApp(tk.Tk):
             style="Hint.TLabel",
             wraplength=380,
         ).grid(row=row, column=0, columnspan=4, sticky="w", pady=(9, 0))
+
+    def _select_doc_tool(self, key: str) -> None:
+        if key not in DOC_LABELS:
+            return
+        self.doc_operation.set(DOC_LABELS[key])
+        if hasattr(self, "_tool_button_text"):
+            self._tool_button_text.set(f"{DOC_LABELS[key]}   ▾")
+        self._on_doc_operation_change()
 
     def _on_doc_operation_change(self, _event=None) -> None:
         self._render_settings()
@@ -2281,7 +2386,7 @@ class PixDripApp(tk.Tk):
 
         count = len(self.selected_files)
         self.file_count_lbl.configure(
-            text=f"{count} file(s) selected" if count else "No files selected"
+            text=(f"{count} file" if count == 1 else f"{count} files") if count else "No files"
         )
         if count:
             self.empty_hint.grid_remove()
