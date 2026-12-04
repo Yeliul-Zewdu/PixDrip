@@ -1666,10 +1666,52 @@ def merge_pdfs(
     return result
 
 
+def _split_groups(expression: str, page_count: int) -> list[list[int]]:
+    """Parse ``1-3, 4-6, 8-`` into one page-index group per comma part."""
+    expression = (expression or "").strip()
+    if not expression or expression.lower() in {"all", "*"}:
+        return [list(range(page_count))]
+
+    groups: list[list[int]] = []
+    for part in expression.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start_text, end_text = part.split("-", 1)
+            try:
+                start = int(start_text) if start_text.strip() else 1
+                end = int(end_text) if end_text.strip() else page_count
+            except ValueError as exc:
+                raise ConversionError(f"Invalid page range: {part!r}") from exc
+            if start > end:
+                start, end = end, start
+            indices = list(range(start - 1, end))
+        else:
+            try:
+                indices = [int(part) - 1]
+            except ValueError as exc:
+                raise ConversionError(f"Invalid page number: {part!r}") from exc
+        if not indices:
+            continue
+        low, high = min(indices), max(indices)
+        if low < 0 or high >= page_count:
+            page = low + 1 if low < 0 else high + 1
+            raise ConversionError(
+                f"Page {page} is outside this PDF (1-{page_count})."
+            )
+        groups.append(indices)
+    if not groups:
+        raise ConversionError("No pages selected.")
+    return groups
+
+
 def split_pdf(
     files: Sequence[Path],
     output_dir: Path,
     *,
+    mode: str = "page",
+    pages_per_file: int = 1,
     page_range: str = "",
     overwrite: str = "rename",
     progress: ProgressCallback | None = None,
@@ -1679,13 +1721,29 @@ def split_pdf(
     output_dir.mkdir(parents=True, exist_ok=True)
     result = JobResult(output_dir=output_dir)
     total = 0
-    page_map: dict[Path, list[int]] = {}
+    plan: dict[Path, list[list[int]]] = {}
     for source in files:
         source = Path(source)
         try:
             reader = _open_pdf_reader(source)
-            page_map[source] = _selected_pages(page_range, len(reader.pages))
-            total += len(page_map[source])
+            page_count = len(reader.pages)
+            if mode == "every_n":
+                step = max(1, int(pages_per_file or 1))
+                groups = [
+                    list(range(index, min(index + step, page_count)))
+                    for index in range(0, page_count, step)
+                ]
+                groups = [group for group in groups if group]
+            elif mode == "ranges":
+                if not (page_range or "").strip():
+                    raise ConversionError(
+                        "Enter page ranges, for example 1-3, 4-6."
+                    )
+                groups = _split_groups(page_range, page_count)
+            else:
+                groups = [[index] for index in range(page_count)]
+            plan[source] = groups
+            total += len(groups)
         except Exception as exc:
             result.failures.append((source, _human_error(exc)))
 
@@ -1694,8 +1752,8 @@ def split_pdf(
     reserved: set[Path] = set()
     for source in files:
         source = Path(source)
-        pages = page_map.get(source)
-        if pages is None:
+        groups = plan.get(source)
+        if groups is None:
             continue
         _check_cancel(cancelled)
         _emit(
@@ -1709,14 +1767,22 @@ def split_pdf(
         try:
             reader = _open_pdf_reader(source)
             created = 0
-            for page_index in pages:
+            for group in groups:
                 _check_cancel(cancelled)
                 writer = PdfWriter()
                 try:
-                    writer.add_page(reader.pages[page_index])
+                    for page_index in group:
+                        writer.add_page(reader.pages[page_index])
+                    first = group[0] + 1
+                    last = group[-1] + 1
+                    if first == last:
+                        filename = f"{source.stem}_page_{first:03d}.pdf"
+                    else:
+                        filename = (
+                            f"{source.stem}_pages_{first:03d}-{last:03d}.pdf"
+                        )
                     destination = _unique_path(
-                        output_dir
-                        / f"{source.stem}_page_{page_index + 1:03d}.pdf",
+                        output_dir / filename,
                         overwrite,
                         reserved,
                     )
@@ -1732,7 +1798,7 @@ def split_pdf(
                     progress,
                     done,
                     total,
-                    f"Page {page_index + 1} of {source.name}",
+                    f"Saved {len(group)} page(s) from {source.name}.",
                     current=source,
                     status="converting",
                 )
@@ -2500,6 +2566,8 @@ def run_document_operation(
         return split_pdf(
             files,
             output_dir,
+            mode=str(options.get("split_mode", "page")),
+            pages_per_file=int(options.get("split_every", 1) or 1),
             page_range=page_range,
             overwrite=overwrite,
             progress=progress,

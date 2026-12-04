@@ -12,7 +12,7 @@ from queue import Empty, Queue
 from tkinter import colorchooser, filedialog, messagebox, ttk
 from typing import Iterable
 
-from PIL import Image, ImageOps, ImageTk, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageOps, ImageTk, UnidentifiedImageError
 
 from . import __version__
 from .converters import (
@@ -74,7 +74,7 @@ DOC_OPERATIONS: list[tuple[str, str, str]] = [
     (
         "split_pdf",
         "Split PDF",
-        "Split a PDF into one file per page, or only the pages you choose.",
+        "Split into one file per page, into equal chunks, or by custom page ranges.",
     ),
     (
         "extract_pages",
@@ -122,16 +122,25 @@ PDF_PAGE_TOOLS = {
     "pdf_to_pptx",
     "pdf_to_images",
     "pdf_to_txt",
-    "split_pdf",
     "extract_pages",
     "rotate_pdf",
 }
 PDF_ONLY_TOOLS = PDF_PAGE_TOOLS | {
     "merge_pdfs",
+    "split_pdf",
     "compress_pdf",
     "protect_pdf",
     "unlock_pdf",
 }
+
+SPLIT_MODES = [
+    ("page", "Every page"),
+    ("every_n", "Every N pages"),
+    ("ranges", "Custom ranges"),
+]
+SPLIT_LABELS = [label for _key, label in SPLIT_MODES]
+SPLIT_KEYS = {label: key for key, label in SPLIT_MODES}
+SPLIT_KEY_LABELS = {key: label for key, label in SPLIT_MODES}
 
 QUALITY_HELP = "Quality applies to JPEG and WebP output."
 
@@ -269,12 +278,206 @@ class RoundedPanel(tk.Canvas):
         )
 
 
+class AccentScale(tk.Canvas):
+    """A flat slider with a rounded accent fill, drawn directly on a canvas."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        variable: tk.IntVar,
+        from_: int = 0,
+        to: int = 100,
+        command=None,
+        width: int = 180,
+        height: int = 26,
+        background: str = "#0f1928",
+        track: str = "#1e3149",
+        accent: str = "#3b82f6",
+        thumb: str = "#eaf2ff",
+        disabled: str = "#2a3a50",
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            parent,
+            width=width,
+            height=height,
+            bg=background,
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            takefocus=True,
+            **kwargs,
+        )
+        self.variable = variable
+        self.from_ = int(from_)
+        self.to = int(to) if int(to) != int(from_) else int(from_) + 1
+        self.command = command
+        self.track = track
+        self.accent = accent
+        self.thumb = thumb
+        self.disabled = disabled
+        self._state = "normal"
+        self._drag = False
+        try:
+            self._trace_id = variable.trace_add("write", self._on_var)
+        except Exception:
+            self._trace_id = None
+        self.bind("<Configure>", lambda _event: self._redraw())
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_motion)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<KeyPress-Left>", lambda _event: self._nudge(-1))
+        self.bind("<KeyPress-Right>", lambda _event: self._nudge(1))
+        self.bind("<Home>", lambda _event: self._set(self.from_))
+        self.bind("<End>", lambda _event: self._set(self.to))
+        self.bind("<FocusIn>", lambda _event: self._redraw())
+        self.bind("<FocusOut>", lambda _event: self._redraw())
+        self.bind("<Destroy>", self._on_destroy)
+        self._redraw()
+
+    def _on_destroy(self, event: tk.Event) -> None:
+        if event.widget is not self or not self._trace_id:
+            return
+        try:
+            self.variable.trace_remove("write", self._trace_id)
+        except Exception:
+            pass
+        self._trace_id = None
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._state = "normal" if enabled else "disabled"
+        self.configure(cursor="hand2" if enabled else "arrow")
+        self._redraw()
+
+    def _value(self) -> int:
+        try:
+            return int(self.variable.get())
+        except (tk.TclError, ValueError):
+            return self.from_
+
+    def _dimensions(self) -> tuple[int, int]:
+        try:
+            width = self.winfo_width()
+            height = self.winfo_height()
+        except tk.TclError:
+            width = height = 1
+        if width <= 1:
+            width = int(self["width"])
+        if height <= 1:
+            height = int(self["height"])
+        return max(24, width), max(20, height)
+
+    def _redraw(self) -> None:
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self.delete("all")
+        width, height = self._dimensions()
+        pad = 9
+        center_y = height // 2
+        enabled = self._state == "normal"
+        track_color = self.track if enabled else self.disabled
+        accent = self.accent if enabled else "#31465f"
+        value = self._value()
+        span = max(1, self.to - self.from_)
+        ratio = max(0.0, min(1.0, (value - self.from_) / span))
+        knob_x = pad + ratio * (width - pad * 2)
+
+        self.create_line(
+            pad,
+            center_y,
+            width - pad,
+            center_y,
+            width=6,
+            fill=track_color,
+            capstyle="round",
+        )
+        if knob_x > pad + 0.5:
+            self.create_line(
+                pad,
+                center_y,
+                knob_x,
+                center_y,
+                width=6,
+                fill=accent,
+                capstyle="round",
+            )
+        try:
+            focused = self.focus_get() is self
+        except (tk.TclError, KeyError):
+            focused = False
+        ring = "#cfe0fb" if focused and enabled else self.thumb
+        self.create_oval(
+            knob_x - 7,
+            center_y - 7,
+            knob_x + 7,
+            center_y + 7,
+            fill=ring if enabled else "#3a4a60",
+            outline="",
+        )
+        self.create_oval(
+            knob_x - 3,
+            center_y - 3,
+            knob_x + 3,
+            center_y + 3,
+            fill=accent if enabled else "#4a5d76",
+            outline="",
+        )
+
+    def _on_var(self, *_args) -> None:
+        self._redraw()
+
+    def _value_at(self, x: float) -> int:
+        width, _height = self._dimensions()
+        pad = 9
+        ratio = (x - pad) / max(1, width - pad * 2)
+        ratio = max(0.0, min(1.0, ratio))
+        return int(round(self.from_ + ratio * (self.to - self.from_)))
+
+    def _set(self, value: int) -> None:
+        if self._state != "normal":
+            return
+        value = max(self.from_, min(self.to, int(value)))
+        if self._value() != value:
+            try:
+                self.variable.set(value)
+            except tk.TclError:
+                return
+        if self.command is not None:
+            self.command(str(value))
+
+    def _on_press(self, event: tk.Event) -> None:
+        if self._state != "normal":
+            return
+        self.focus_set()
+        self._drag = True
+        self._set(self._value_at(event.x))
+
+    def _on_motion(self, event: tk.Event) -> None:
+        if self._state != "normal" or not self._drag:
+            return
+        self._set(self._value_at(event.x))
+
+    def _on_release(self, _event: tk.Event) -> None:
+        self._drag = False
+
+    def _nudge(self, step: int) -> None:
+        self._set(self._value() + step)
+
+
 class PixDripApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.settings = load_settings()
         self.title(f"{APP_TITLE} {__version__}")
-        self.geometry("1180x790")
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        window_width = min(1180, max(980, screen_width - 80))
+        window_height = min(790, max(660, screen_height - 120))
+        self.geometry(f"{window_width}x{window_height}")
         self.minsize(980, 660)
         self.configure(bg="#070b12")
         self.colors = {
@@ -341,8 +544,26 @@ class PixDripApp(tk.Tk):
         if saved_operation not in DOC_LABELS:
             saved_operation = "pdf_to_docx"
         self.doc_operation = tk.StringVar(value=DOC_LABELS[saved_operation])
+        saved_ranges = self.settings.get("page_ranges")
+        self.page_ranges: dict[str, str] = {}
+        if isinstance(saved_ranges, dict):
+            self.page_ranges = {
+                str(key): str(value)
+                for key, value in saved_ranges.items()
+                if str(value).strip()
+            }
+        self._last_doc_key = saved_operation
         self.page_range = tk.StringVar(
-            value=str(self.settings.get("page_range", ""))
+            value=self.page_ranges.get(saved_operation, "")
+        )
+        saved_split = str(self.settings.get("split_mode", "Every page"))
+        if saved_split in SPLIT_KEYS:
+            saved_split = SPLIT_KEY_LABELS[SPLIT_KEYS[saved_split]]
+        if saved_split not in SPLIT_LABELS:
+            saved_split = SPLIT_LABELS[0]
+        self.split_mode = tk.StringVar(value=saved_split)
+        self.split_every = tk.IntVar(
+            value=max(1, int(self.settings.get("split_every", 1) or 1))
         )
         self.pdf_image_format = tk.StringVar(
             value=str(self.settings.get("pdf_image_format", "PNG")).upper()
@@ -413,10 +634,107 @@ class PixDripApp(tk.Tk):
     # Styling
     # ------------------------------------------------------------------
 
+    def _check_icon(
+        self,
+        *,
+        checked: bool,
+        disabled: bool = False,
+    ) -> ImageTk.PhotoImage:
+        size = 18
+        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        if disabled:
+            fill = "#26374d" if checked else "#131d2b"
+            outline = "#2b3a50"
+            mark = "#697c96"
+        elif checked:
+            fill = self.colors["accent"]
+            outline = self.colors["accent"]
+            mark = "#ffffff"
+        else:
+            fill = self.colors["surface_alt"]
+            outline = "#33507a"
+            mark = None
+        draw.rounded_rectangle(
+            (1, 1, size - 2, size - 2),
+            radius=5,
+            fill=fill,
+            outline=outline,
+            width=1,
+        )
+        if checked:
+            draw.line(
+                [(4, 9), (7, 12), (13, 5)],
+                fill=mark,
+                width=2,
+                joint="curve",
+            )
+        return ImageTk.PhotoImage(image)
+
     def _configure_style(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
         c = self.colors
+
+        # Style the combobox pop-down list (normally light on Windows).
+        listbox_options = {
+            "*TCombobox*Listbox.background": c["surface_alt"],
+            "*TCombobox*Listbox.foreground": c["text"],
+            "*TCombobox*Listbox.selectBackground": c["accent"],
+            "*TCombobox*Listbox.selectForeground": "#ffffff",
+            "*TCombobox*Listbox.borderWidth": "0",
+            "*TCombobox*Listbox.font": "{Segoe UI} 9",
+        }
+        for pattern, value in listbox_options.items():
+            self.option_add(pattern, value, "interactive")
+
+        # Build a rounded check indicator instead of clam's default cross.
+        self._check_icons = [
+            self._check_icon(checked=False),
+            self._check_icon(checked=True),
+            self._check_icon(checked=False, disabled=True),
+            self._check_icon(checked=True, disabled=True),
+        ]
+        icon_off, icon_on, icon_off_disabled, icon_on_disabled = self._check_icons
+        try:
+            style.element_create(
+                "Modern.Checkbutton.indicator",
+                "image",
+                str(icon_off),
+                ("selected", str(icon_on)),
+                ("disabled", str(icon_off_disabled)),
+                ("selected disabled", str(icon_on_disabled)),
+                sticky="",
+            )
+            style.layout(
+                "TCheckbutton",
+                [
+                    (
+                        "Checkbutton.padding",
+                        {
+                            "sticky": "nswe",
+                            "children": [
+                                (
+                                    "Modern.Checkbutton.indicator",
+                                    {"side": "left", "sticky": ""},
+                                ),
+                                (
+                                    "Checkbutton.focus",
+                                    {
+                                        "side": "left",
+                                        "sticky": "w",
+                                        "children": [
+                                            ("Checkbutton.label", {"sticky": "nswe"})
+                                        ],
+                                    },
+                                ),
+                            ],
+                        },
+                    )
+                ],
+            )
+        except tk.TclError:
+            pass
 
         style.configure("Card.TFrame", background=c["card"])
         style.configure("Surface.TFrame", background=c["surface"])
@@ -578,6 +896,7 @@ class PixDripApp(tk.Tk):
             foreground=c["text"],
             font=("Segoe UI", 9),
             focuscolor=c["card"],
+            padding=(0, 2),
         )
         style.map(
             "TCheckbutton",
@@ -589,11 +908,12 @@ class PixDripApp(tk.Tk):
             fieldbackground=c["input"],
             background=c["input"],
             foreground=c["text"],
-            arrowcolor="#b7c9e0",
+            arrowcolor=c["muted"],
+            arrowsize=13,
             bordercolor=c["border"],
             lightcolor=c["input"],
             darkcolor=c["input"],
-            padding=4,
+            padding=(8, 5),
         )
         style.map(
             "TCombobox",
@@ -601,6 +921,8 @@ class PixDripApp(tk.Tk):
             selectbackground=[("readonly", c["accent_hover"])],
             selectforeground=[("readonly", c["text"])],
             foreground=[("disabled", "#66788f")],
+            bordercolor=[("focus", c["accent"]), ("hover", "#31496b")],
+            arrowcolor=[("active", c["text"])],
         )
         style.configure(
             "TEntry",
@@ -610,40 +932,39 @@ class PixDripApp(tk.Tk):
             lightcolor=c["input"],
             darkcolor=c["input"],
             insertcolor=c["text"],
-            padding=4,
+            padding=(8, 5),
         )
         style.map(
             "TEntry",
             fieldbackground=[("disabled", "#0c1520")],
             foreground=[("disabled", "#66788f")],
+            bordercolor=[("focus", c["accent"])],
         )
         style.configure(
             "TSpinbox",
             fieldbackground=c["input"],
             background=c["surface_alt"],
             foreground=c["text"],
-            arrowcolor="#b7c9e0",
+            arrowcolor=c["muted"],
+            arrowsize=12,
             bordercolor=c["border"],
             lightcolor=c["input"],
             darkcolor=c["input"],
-            padding=3,
+            padding=(7, 4),
         )
         style.map(
             "TSpinbox",
             fieldbackground=[("disabled", "#0c1520")],
             foreground=[("disabled", "#66788f")],
-        )
-        style.configure(
-            "Horizontal.TScale",
-            background=c["card"],
-            troughcolor="#1d3148",
-            sliderlength=16,
+            bordercolor=[("focus", c["accent"])],
+            arrowcolor=[("active", c["text"])],
         )
         style.configure(
             "Accent.Horizontal.TProgressbar",
             background=c["accent"],
             troughcolor="#1b2b40",
             borderwidth=0,
+            thickness=7,
             lightcolor=c["accent"],
             darkcolor=c["accent"],
         )
@@ -852,12 +1173,16 @@ class PixDripApp(tk.Tk):
             style="PageSub.TLabel",
         )
         self.page_subtitle.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        ttk.Button(
+        self.privacy_badge = tk.Label(
             header,
-            text="Open output folder",
-            style="Secondary.TButton",
-            command=self._open_output_folder,
-        ).grid(row=0, column=1, rowspan=2, sticky="e")
+            text="●  Local & private",
+            bg=c["surface"],
+            fg=c["success"],
+            font=("Segoe UI Semibold", 8),
+            padx=11,
+            pady=6,
+        )
+        self.privacy_badge.grid(row=0, column=1, rowspan=2, sticky="e")
 
         body = tk.Frame(content, bg=c["root"])
         body.grid(row=1, column=0, sticky="nsew")
@@ -880,7 +1205,6 @@ class PixDripApp(tk.Tk):
         self._build_settings(left)
         self._build_preview(right)
         self._build_output_card(right)
-        self._build_tips(right)
         self._build_footer(content)
 
     def _build_toolbar(self, parent: tk.Frame) -> None:
@@ -1028,7 +1352,7 @@ class PixDripApp(tk.Tk):
         ttk.Label(wrap, text="Preview", style="Section.TLabel").grid(
             row=0, column=0, sticky="w", pady=(0, 8)
         )
-        self.preview_box = tk.Frame(wrap, bg=c["input"], height=186)
+        self.preview_box = tk.Frame(wrap, bg=c["input"], height=168)
         self.preview_box.grid(row=1, column=0, sticky="ew")
         self.preview_box.pack_propagate(False)
         self.preview_label = tk.Label(
@@ -1122,39 +1446,6 @@ class PixDripApp(tk.Tk):
             variable=self.open_when_done,
         )
         self.open_when_done_check.grid(row=3, column=0, sticky="w", pady=(8, 0))
-        panel.fit_to_content()
-
-    def _build_tips(self, parent: tk.Frame) -> None:
-        c = self.colors
-        panel = RoundedPanel(
-            parent,
-            outer_bg=c["root"],
-            fill_color=c["surface"],
-            radius=18,
-            padding=12,
-        )
-        panel.grid(row=2, column=0, sticky="ew")
-        wrap = panel.content
-        ttk.Label(
-            wrap,
-            text="Local & private",
-            style="Accent.TLabel",
-        ).pack(anchor="w")
-        ttk.Label(
-            wrap,
-            text=(
-                "Your files never leave this computer. All conversion happens "
-                "locally with open-source libraries."
-            ),
-            style="Muted.TLabel",
-            wraplength=250,
-        ).pack(anchor="w", pady=(4, 7))
-        ttk.Label(
-            wrap,
-            text="Ctrl+O add files  ·  Ctrl+Enter convert  ·  Del remove",
-            style="Hint.TLabel",
-            wraplength=250,
-        ).pack(anchor="w")
         panel.fit_to_content()
 
     def _build_footer(self, parent: tk.Frame) -> None:
@@ -1275,7 +1566,7 @@ class PixDripApp(tk.Tk):
         else:
             self.page_title.configure(text="Document Converter")
             self.page_subtitle.configure(
-                text="PDF ↔ Office, merge, split, rotate and optimise documents."
+                text="Convert and organise PDF and Office files."
             )
             self.convert_btn.configure(text="Run Document Tool")
         self._render_settings()
@@ -1342,14 +1633,16 @@ class PixDripApp(tk.Tk):
         ttk.Label(frame, text="Quality", style="Body.TLabel").grid(
             row=1, column=2, sticky="w", padx=(18, 7)
         )
-        self.quality_scale = ttk.Scale(
+        self.quality_scale = AccentScale(
             frame,
             from_=30,
             to=100,
             variable=self.image_quality,
-            orient="horizontal",
             command=self._sync_image_quality,
-            length=170,
+            width=170,
+            background=c["card"],
+            track="#1d3148",
+            accent=c["accent"],
         )
         self.quality_scale.grid(row=1, column=3, sticky="ew")
         self.quality_value_lbl = ttk.Label(
@@ -1448,6 +1741,10 @@ class PixDripApp(tk.Tk):
     def _render_document_settings(self) -> None:
         c = self.colors
         key = self._current_doc_key()
+        if key != self._last_doc_key:
+            self.page_ranges[self._last_doc_key] = self.page_range.get()
+            self.page_range.set(self.page_ranges.get(key, ""))
+            self._last_doc_key = key
         frame = ttk.Frame(self.settings_content, style="Card.TFrame")
         frame.pack(fill="x")
         frame.columnconfigure(1, weight=1)
@@ -1478,7 +1775,6 @@ class PixDripApp(tk.Tk):
         row = 3
         if key in PDF_PAGE_TOOLS:
             label = {
-                "split_pdf": "Pages to split",
                 "extract_pages": "Pages to extract",
                 "rotate_pdf": "Pages to rotate",
             }.get(key, "Pages")
@@ -1489,9 +1785,7 @@ class PixDripApp(tk.Tk):
                 row=row, column=1, sticky="w", pady=(5, 0)
             )
             hint = "Blank = all pages. Examples: 1-3, 5, 8-10"
-            if key == "split_pdf":
-                hint = "Blank = one file per page. A range splits only those pages."
-            elif key == "extract_pages":
+            if key == "extract_pages":
                 hint = "Blank = all pages in one PDF. Example: 2-6, 9"
             elif key == "rotate_pdf":
                 hint = "Blank = rotate every page. Example: 1, 3-5"
@@ -1499,6 +1793,71 @@ class PixDripApp(tk.Tk):
                 row=row, column=2, columnspan=2, sticky="w", padx=(8, 0), pady=(5, 0)
             )
             row += 1
+
+        if key == "split_pdf":
+            split_key = SPLIT_KEYS.get(self.split_mode.get(), "page")
+            ttk.Label(frame, text="Split by", style="Body.TLabel").grid(
+                row=row, column=0, sticky="w", padx=(0, 7), pady=(5, 0)
+            )
+            split_combo = ttk.Combobox(
+                frame,
+                textvariable=self.split_mode,
+                values=SPLIT_LABELS,
+                state="readonly",
+                width=20,
+            )
+            split_combo.grid(row=row, column=1, sticky="w", pady=(5, 0))
+            split_combo.bind(
+                "<<ComboboxSelected>>",
+                lambda _event: self.after_idle(self._render_settings),
+            )
+            row += 1
+            if split_key == "every_n":
+                ttk.Label(frame, text="Pages per file", style="Body.TLabel").grid(
+                    row=row, column=0, sticky="w", padx=(0, 7), pady=(5, 0)
+                )
+                ttk.Spinbox(
+                    frame,
+                    from_=1,
+                    to=999,
+                    increment=1,
+                    width=7,
+                    textvariable=self.split_every,
+                ).grid(row=row, column=1, sticky="w", pady=(5, 0))
+                ttk.Label(
+                    frame,
+                    text="Each output gets this many consecutive pages.",
+                    style="Hint.TLabel",
+                ).grid(
+                    row=row, column=2, columnspan=2, sticky="w",
+                    padx=(8, 0), pady=(5, 0),
+                )
+                row += 1
+            elif split_key == "ranges":
+                ttk.Label(frame, text="Ranges", style="Body.TLabel").grid(
+                    row=row, column=0, sticky="w", padx=(0, 7), pady=(5, 0)
+                )
+                ttk.Entry(frame, textvariable=self.page_range, width=24).grid(
+                    row=row, column=1, sticky="w", pady=(5, 0)
+                )
+                ttk.Label(
+                    frame,
+                    text="Each comma group becomes its own PDF. Example: 1-3, 4-6",
+                    style="Hint.TLabel",
+                ).grid(
+                    row=row, column=2, columnspan=2, sticky="w",
+                    padx=(8, 0), pady=(5, 0),
+                )
+                row += 1
+            else:
+                ttk.Label(
+                    frame,
+                    text="Every page becomes a separate PDF.",
+                    style="Hint.TLabel",
+                ).grid(
+                    row=row, column=0, columnspan=4, sticky="w", pady=(5, 0)
+                )
+                row += 1
 
         if key == "pdf_to_images":
             ttk.Label(frame, text="Image format", style="Body.TLabel").grid(
@@ -1528,14 +1887,16 @@ class PixDripApp(tk.Tk):
             ttk.Label(quality_row, text="JPEG/WebP quality", style="Body.TLabel").pack(
                 side="left"
             )
-            self.doc_quality_scale = ttk.Scale(
+            self.doc_quality_scale = AccentScale(
                 quality_row,
                 from_=30,
                 to=100,
                 variable=self.pdf_quality,
-                orient="horizontal",
                 command=self._sync_doc_quality,
-                length=170,
+                width=170,
+                background=c["card"],
+                track="#1d3148",
+                accent=c["accent"],
             )
             self.doc_quality_scale.pack(side="left", padx=(8, 7))
             self.doc_quality_value_lbl = ttk.Label(
@@ -1615,14 +1976,16 @@ class PixDripApp(tk.Tk):
             ttk.Label(quality_row, text="Raster JPEG quality", style="Body.TLabel").pack(
                 side="left"
             )
-            self.doc_quality_scale = ttk.Scale(
+            self.doc_quality_scale = AccentScale(
                 quality_row,
                 from_=30,
                 to=95,
                 variable=self.compress_quality,
-                orient="horizontal",
                 command=self._sync_doc_quality,
-                length=170,
+                width=170,
+                background=c["card"],
+                track="#1d3148",
+                accent=c["accent"],
             )
             self.doc_quality_scale.pack(side="left", padx=(8, 7))
             self.doc_quality_value_lbl = ttk.Label(
@@ -1723,7 +2086,7 @@ class PixDripApp(tk.Tk):
             "pdf_to_images": "Pages render at the selected DPI. Higher DPI means larger files.",
             "pdf_to_txt": "Only selectable text is extracted; scanned PDFs need OCR.",
             "merge_pdfs": "Files merge in the order shown. Use ↑/↓ to reorder.",
-            "split_pdf": "Split creates one PDF per selected page.",
+            "split_pdf": "Split keeps every selected page at full quality.",
             "extract_pages": "Extract keeps the selected pages together in one PDF.",
             "rotate_pdf": "Only the selected pages are rotated; every page is kept.",
             "compress_pdf": "Lossless optimises the PDF structure. Strong rasterises pages.",
@@ -2237,6 +2600,20 @@ class PixDripApp(tk.Tk):
                     "No password entered. Try to unlock without a password?",
                 ):
                     return
+            if operation == "split_pdf":
+                split_key = SPLIT_KEYS.get(self.split_mode.get(), "page")
+                if split_key == "ranges" and not self.page_range.get().strip():
+                    messagebox.showwarning(
+                        APP_TITLE,
+                        "Enter page ranges, for example 1-3, 4-6.",
+                    )
+                    return
+                if split_key == "every_n" and int(self.split_every.get()) < 1:
+                    messagebox.showwarning(
+                        APP_TITLE,
+                        "Pages per file must be at least 1.",
+                    )
+                    return
 
         output_text = self.output_dir.get().strip()
         if not output_text:
@@ -2285,6 +2662,8 @@ class PixDripApp(tk.Tk):
         return {
             "overwrite": self._overwrite_policy(),
             "page_range": self.page_range.get(),
+            "split_mode": SPLIT_KEYS.get(self.split_mode.get(), "page"),
+            "split_every": int(self.split_every.get()),
             "pdf_image_format": self.pdf_image_format.get().upper(),
             "pdf_dpi": int(self.pdf_dpi.get()),
             "pdf_quality": int(self.pdf_quality.get()),
@@ -2455,14 +2834,15 @@ class PixDripApp(tk.Tk):
 
     def _set_settings_state(self, parent: tk.Misc, busy: bool) -> None:
         for child in parent.winfo_children():
-            if isinstance(child, ttk.Combobox):
+            if isinstance(child, AccentScale):
+                child.set_enabled(not busy)
+            elif isinstance(child, ttk.Combobox):
                 child.configure(state="disabled" if busy else "readonly")
             elif isinstance(
                 child,
                 (
                     ttk.Entry,
                     ttk.Spinbox,
-                    ttk.Scale,
                     ttk.Checkbutton,
                     ttk.Button,
                     tk.Entry,
@@ -2548,7 +2928,12 @@ class PixDripApp(tk.Tk):
             "background": self.background_color.get(),
             "overwrite": self.overwrite.get(),
             "doc_operation": self._current_doc_key(),
-            "page_range": self.page_range.get(),
+            "page_ranges": {
+                **self.page_ranges,
+                self._last_doc_key: self.page_range.get(),
+            },
+            "split_mode": self.split_mode.get(),
+            "split_every": int(self.split_every.get()),
             "pdf_image_format": self.pdf_image_format.get(),
             "pdf_dpi": int(self.pdf_dpi.get()),
             "pdf_quality": int(self.pdf_quality.get()),

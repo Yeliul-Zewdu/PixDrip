@@ -28,7 +28,8 @@ entirely on your computer — files are never uploaded to a server.
 - **PDF → Images** — PNG, JPEG, WEBP or TIFF at 72–600 DPI.
 - **PDF → Text (.txt)** — selectable text extraction.
 - **Merge PDFs** — combine files in the order shown.
-- **Split PDF** — one file per page, or only selected pages.
+- **Split PDF** — one file per page, equal chunks of N pages, or custom page
+  ranges where each range becomes its own PDF.
 - **Extract PDF pages** — keep a page range in one new PDF.
 - **Rotate PDF** — 90°, 180° or 270° for all or selected pages.
 - **Compress PDF** — lossless structure optimisation or strong page rasterisation.
@@ -39,10 +40,12 @@ entirely on your computer — files are never uploaded to a server.
 
 ### UI/UX
 
-- Modern dark interface with a sidebar, cards and a responsive layout.
+- Modern dark interface with a sidebar, rounded cards and a responsive layout.
+- Custom accent sliders, dark dropdown menus and rounded checkboxes.
 - Live preview for images, PDFs and Office metadata.
 - Progress bar, per-file status, cancellation and result summaries.
 - Output folder shortcuts ("Use source folder", "Open folder", "Open when finished").
+- Page ranges are remembered per tool, so a range from one tool never leaks into another.
 - Settings persist between launches in `%APPDATA%\PixDrip\settings.json`.
 - Keyboard shortcuts: `Ctrl+O` add files, `Ctrl+Shift+O` add folder,
   `Ctrl+Enter` convert, `Ctrl+L` clear, `Delete` remove, `Esc` cancel.
